@@ -53,6 +53,44 @@ class LastraToCsvConverterTest {
         assertThat(csv).isEqualTo("timestamp,close\n1000,\n2000,\n");
     }
 
+    @Test
+    void exportsEveryRowOfAFileWithSeveralRowGroupsAndEvents() throws Exception {
+        // Several row groups plus events used to produce a footer the reader could not use for
+        // the events (lastra-java before 0.8.7); the series must export whole either way.
+        File lastraFile = tempDir.resolve("row-groups-events.lastra").toFile();
+        try (var out = new java.io.FileOutputStream(lastraFile);
+             var writer = new com.wualabs.qtsurfer.lastra.LastraWriter(out)) {
+            writer.setRowGroupSize(2)
+                    .addSeriesColumn("timestamp", Lastra.DataType.LONG, Lastra.Codec.DELTA_VARINT)
+                    .addSeriesColumn("close", Lastra.DataType.DOUBLE, Lastra.Codec.ALP)
+                    .addEventColumn("ts", Lastra.DataType.LONG, Lastra.Codec.DELTA_VARINT)
+                    .addEventColumn("type", Lastra.DataType.BINARY, Lastra.Codec.VARLEN);
+            // timestamps need not be sorted: the row-group statistics are real minimum and maximum
+            writer.writeSeries(5,
+                    new long[] {3000L, 1000L, 5000L, 2000L, 4000L},
+                    new double[] {1.5, 2.5, 3.5, 4.5, 5.5});
+            writer.writeEvents(2,
+                    new long[] {1000L, 2000L},
+                    new byte[][] {"BUY".getBytes(StandardCharsets.UTF_8), "SELL".getBytes(StandardCharsets.UTF_8)});
+        }
+
+        String csv = convertToCsv(lastraFile);
+
+        assertThat(csv).isEqualTo("timestamp,close\n3000,1.5\n1000,2.5\n5000,3.5\n2000,4.5\n4000,5.5\n");
+    }
+
+    @Test
+    void aSeriesWithColumnsAndNoRowsExportsNothingInsteadOfFailing() throws Exception {
+        File lastraFile = tempDir.resolve("no-rows.lastra").toFile();
+        try (var out = new java.io.FileOutputStream(lastraFile);
+             var writer = new com.wualabs.qtsurfer.lastra.LastraWriter(out)) {
+            writer.addSeriesColumn("timestamp", Lastra.DataType.LONG, Lastra.Codec.DELTA_VARINT)
+                    .addSeriesColumn("close", Lastra.DataType.DOUBLE, Lastra.Codec.ALP);
+        }
+
+        assertThat(convertToCsv(lastraFile)).isEmpty();
+    }
+
     private void buildLastra(File lastraFile, long[] timestamps, double[] closes) throws Exception {
         File parquetFile = tempDir.resolve(lastraFile.getName() + ".parquet").toFile();
 
